@@ -1,5 +1,9 @@
 # Vinayak AI – LangChain + Groq Chatbot
 
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://ardnhdzesc9gd7tjycxbfp.streamlit.app/)
+
+🚀 **Live Demo:** https://ardnhdzesc9gd7tjycxbfp.streamlit.app/
+
 A conversational AI chatbot built with **LangChain**, **Groq API**, and **Streamlit**.
 
 ## Features
