@@ -13,16 +13,24 @@ from typing import Optional
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_community.vectorstores import FAISS
-from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_core.documents import Document
 
 import tempfile, os
 
-# ── Singleton embedding model (loaded once) ──────────────────────────────────
-_embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+# ── Lazy singleton: initialized on first upload, not at import time ───────────
+_embeddings = None
 
 # ── Active vector store (None until a document is uploaded) ──────────────────
 _vector_store: Optional[FAISS] = None
+
+
+def _get_embeddings():
+    """Return (and lazily create) the HuggingFace embedding model."""
+    global _embeddings
+    if _embeddings is None:
+        from langchain_huggingface import HuggingFaceEmbeddings
+        _embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+    return _embeddings
 
 
 def load_document(file_bytes: bytes, file_name: str) -> int:
@@ -62,7 +70,7 @@ def load_document(file_bytes: bytes, file_name: str) -> int:
     if not chunks:
         raise ValueError("Document appears to be empty after parsing.")
 
-    _vector_store = FAISS.from_documents(chunks, _embeddings)
+    _vector_store = FAISS.from_documents(chunks, _get_embeddings())
     return len(chunks)
 
 

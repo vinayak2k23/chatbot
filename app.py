@@ -42,30 +42,61 @@ st.markdown(
 
     html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 
-    .stApp {
-        background: linear-gradient(160deg, #0a0a1a 0%, #111133 50%, #0c0c22 100%);
-        color: #e8e8f0;
+    /* ── Force dark theme everywhere ── */
+    html, body, [class*="css"], .stApp {
+        font-family: 'Inter', sans-serif;
+        background-color: #0a0a1a !important;
+        color: #e8e8f0 !important;
     }
+    .stApp {
+        background: linear-gradient(160deg, #0a0a1a 0%, #111133 50%, #0c0c22 100%) !important;
+    }
+
+    /* ── Chat input – fix invisible text ── */
+    [data-testid="stChatInput"] textarea,
+    [data-testid="stChatInput"] input,
+    .stChatInput textarea,
+    .stChatInput input,
+    div[data-baseweb="textarea"] textarea,
+    div[data-baseweb="input"] input {
+        color: #1a1a2e !important;
+        background-color: #f0f0ff !important;
+        caret-color: #6c63ff !important;
+        font-size: 15px !important;
+    }
+    [data-testid="stChatInput"] textarea::placeholder {
+        color: #6b6b8a !important;
+    }
+    [data-testid="stChatInput"] {
+        background: #f0f0ff !important;
+        border: 1.5px solid rgba(108,99,255,0.5) !important;
+        border-radius: 22px !important;
+    }
+
+    /* ── Sidebar ── */
     section[data-testid="stSidebar"] {
-        background: rgba(255,255,255,0.03);
+        background: rgba(10,10,26,0.95) !important;
         border-right: 1px solid rgba(255,255,255,0.08);
     }
-    section[data-testid="stSidebar"] * { color: #c9c9e0 !important; }
+    section[data-testid="stSidebar"] *,
+    section[data-testid="stSidebar"] label,
+    section[data-testid="stSidebar"] p,
+    section[data-testid="stSidebar"] span {
+        color: #c9c9e0 !important;
+    }
 
+    /* ── Chat messages ── */
     .stChatMessage {
-        background: rgba(255,255,255,0.05) !important;
-        border: 1px solid rgba(255,255,255,0.08) !important;
+        background: rgba(255,255,255,0.06) !important;
+        border: 1px solid rgba(255,255,255,0.1) !important;
         border-radius: 14px !important;
-        backdrop-filter: blur(10px);
     }
-    .stChatMessage[data-testid="stChatMessage-user"] {
-        background: linear-gradient(135deg, rgba(108,99,255,0.25), rgba(79,70,229,0.25)) !important;
-        border-color: rgba(108,99,255,0.3) !important;
+    .stChatMessage p, .stChatMessage div, .stChatMessage span {
+        color: #e8e8f0 !important;
     }
-    .stChatInputContainer {
-        background: rgba(255,255,255,0.05) !important;
-        border: 1px solid rgba(108,99,255,0.4) !important;
-        border-radius: 22px !important;
+    [data-testid="stChatMessage-user"] {
+        background: linear-gradient(135deg, rgba(108,99,255,0.3), rgba(79,70,229,0.3)) !important;
+        border-color: rgba(108,99,255,0.4) !important;
     }
     .stButton > button {
         background: linear-gradient(135deg, #6c63ff, #4f46e5) !important;
