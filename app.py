@@ -243,9 +243,14 @@ def invoke_chain(user_input: str, rag_context: str, temperature: float, model: s
     llm = get_llm(temperature=temperature, model=model)
     chain = prompt | llm
 
+    # Sliding window: keep last 10 messages (~5 turns) to avoid 413 too-large errors
+    MAX_HISTORY = 10
+    all_msgs = session_history.messages
+    trimmed_history = all_msgs[-MAX_HISTORY:] if len(all_msgs) > MAX_HISTORY else all_msgs
+
     invoke_input = {
         "input": user_input,
-        "history": session_history.messages,
+        "history": trimmed_history,
     }
     if with_rag:
         invoke_input["rag_context"] = rag_context
@@ -253,7 +258,7 @@ def invoke_chain(user_input: str, rag_context: str, temperature: float, model: s
     result = chain.invoke(invoke_input)
     response_text = result.content
 
-    # Persist turn to history
+    # Persist full turn to history (storage is unbounded; only LLM window is capped)
     from langchain_core.messages import HumanMessage, AIMessage
     session_history.add_message(HumanMessage(content=user_input))
     session_history.add_message(AIMessage(content=response_text))
