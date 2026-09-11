@@ -1,0 +1,24 @@
+# ── Core LangChain stack ──────────────────────────────────
+langchain>=0.3.0
+langchain-groq>=0.2.0
+langchain-community>=0.3.0
+langchain-huggingface>=0.1.0
+
+# ── Vector store ──────────────────────────────────────────
+faiss-cpu>=1.7.4
+
+# ── Embeddings ────────────────────────────────────────────
+sentence-transformers>=2.7.0
+
+# ── Document loaders ──────────────────────────────────────
+pypdf>=4.0.0
+
+# ── UI ────────────────────────────────────────────────────
+streamlit>=1.35.0
+
+# ── Env / utils ───────────────────────────────────────────
+python-dotenv>=1.0.0
+
+# ── Legacy Flask app (kept for reference) ─────────────────
+flask>=3.0.0
+google-search-results>=2.4.2

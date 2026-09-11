@@ -1,169 +1,291 @@
-from flask import Flask, render_template, request, jsonify
-from dotenv import load_dotenv
-import webbrowser
-import re
+"""app.py – Streamlit UI for the LangChain + Groq chatbot.
+
+Run with:
+    streamlit run app.py
+"""
+
 import os
-from serpapi.google_search import GoogleSearch
+import uuid
+import warnings
+
+# Suppress noisy HuggingFace / torchvision warnings before any imports
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+warnings.filterwarnings("ignore", category=UserWarning)
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+import streamlit as st
+from dotenv import load_dotenv
 
 load_dotenv()
 
-app = Flask(__name__)
+# ── Page config (must be first Streamlit call) ────────────────────────────────
+st.set_page_config(
+    page_title="Vinayak AI – Powered by Groq",
+    page_icon="🤖",
+    layout="centered",
+    initial_sidebar_state="expanded",
+)
 
-# ---------- Utilities ----------
-def normalize_text(s: str) -> str:
-    s = s.lower()
-    s = re.sub(r"[^a-z0-9\s\-\+/()]", " ", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
+# ── Internal imports ──────────────────────────────────────────────────────────
+from chatbot.llm import get_llm, AVAILABLE_MODELS, DEFAULT_MODEL
+from chatbot.memory import get_session_history, clear_session
+from chatbot.prompt import build_prompt
+from chatbot.rag import load_document, retrieve_context, has_document, clear_rag
+from chatbot.guardrails import check_input, check_output
+from chatbot.middleware import build_default_pipeline
 
-def build_open_url_from_text(user_text: str) -> str:
+# ── Custom CSS ────────────────────────────────────────────────────────────────
+st.markdown(
     """
-    Build a URL from commands like:
-    - 'open google'
-    - 'open wikipedia.org'
-    - 'open https://example.gov'
-    - 'open youtube.com/watch?v=abc'
-    """
-    m = re.search(r"\bopen\b\s+(.+)$", user_text, flags=re.I)
-    if not m:
-        return ""
-    raw = m.group(1).strip()
-    raw = re.sub(r"[!?.]+$", "", raw)
-    raw = re.sub(r"^(the|a|an)\s+", "", raw, flags=re.I)
-    raw = re.sub(r"^(website|site)\s+", "", raw, flags=re.I)
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-    if re.match(r"^(https?://)", raw, flags=re.I):
-        return raw
+    html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 
-    dom_match = re.search(r"([a-z0-9\-]+(?:\.[a-z0-9\-]+)+)([/:].*)?$", raw, flags=re.I)
-    if dom_match:
-        domain = dom_match.group(1)
-        path = dom_match.group(2) or ""
-        return f"https://{domain}{path}"
+    .stApp {
+        background: linear-gradient(160deg, #0a0a1a 0%, #111133 50%, #0c0c22 100%);
+        color: #e8e8f0;
+    }
+    section[data-testid="stSidebar"] {
+        background: rgba(255,255,255,0.03);
+        border-right: 1px solid rgba(255,255,255,0.08);
+    }
+    section[data-testid="stSidebar"] * { color: #c9c9e0 !important; }
 
-    base = re.sub(r"[^a-z0-9\-]", "", raw.lower())
-    if not base:
-        return ""
-    return f"https://www.{base}.com"
+    .stChatMessage {
+        background: rgba(255,255,255,0.05) !important;
+        border: 1px solid rgba(255,255,255,0.08) !important;
+        border-radius: 14px !important;
+        backdrop-filter: blur(10px);
+    }
+    .stChatMessage[data-testid="stChatMessage-user"] {
+        background: linear-gradient(135deg, rgba(108,99,255,0.25), rgba(79,70,229,0.25)) !important;
+        border-color: rgba(108,99,255,0.3) !important;
+    }
+    .stChatInputContainer {
+        background: rgba(255,255,255,0.05) !important;
+        border: 1px solid rgba(108,99,255,0.4) !important;
+        border-radius: 22px !important;
+    }
+    .stButton > button {
+        background: linear-gradient(135deg, #6c63ff, #4f46e5) !important;
+        color: #fff !important;
+        border: none !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+        transition: all 0.2s ease !important;
+    }
+    .stButton > button:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 15px rgba(108,99,255,0.4) !important;
+    }
+    h1, h2, h3 { color: #e8e8f0 !important; }
+    .main-title {
+        text-align: center;
+        font-size: 2rem;
+        font-weight: 700;
+        background: linear-gradient(135deg, #6c63ff, #8b83ff);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin-bottom: 0.2rem;
+    }
+    .subtitle {
+        text-align: center;
+        color: #9191b0;
+        font-size: 0.9rem;
+        margin-bottom: 1.5rem;
+    }
+    .stAlert { border-radius: 10px !important; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
-# ---------- Canned responses ----------
-RESPONSES = {
-    "hello": "Hello! How can I assist you today? 😊",
-    "hi": "Hi there! How can I help you? 👋",
-    "hey": "Hey! What can I do for you? 🙌",
-    "good morning": "Good morning! ☀️ How can I help you today?",
-    "good evening": "Good evening! 🌙 What would you like to know?",
-    "howdy": "Howdy! 🤠 What's on your mind?",
-    "bye": "Goodbye! Have a great day! 👋",
-    "thank you": "You're welcome! Happy to help! 😊",
-    "thanks": "No problem! Let me know if you need anything else! 🙂",
-}
-RESPONSES_NORM = {normalize_text(k): v for k, v in RESPONSES.items()}
+# ── Session state initialisation ──────────────────────────────────────────────
+if "session_id" not in st.session_state:
+    st.session_state.session_id = str(uuid.uuid4())[:8]
 
-GREETINGS = list(RESPONSES.keys())
+if "messages" not in st.session_state:
+    st.session_state.messages = []   # {"role": ..., "content": ...}
 
-def detect_greeting(text: str):
-    t = text.lower().strip()
-    for g in GREETINGS:
-        if re.search(rf"(^|\b){re.escape(g)}\b", t, flags=re.I):
-            return g
-    return None
+if "rag_active" not in st.session_state:
+    st.session_state.rag_active = False
 
-# ---------- SerpAPI Search ----------
-def fetch_serpapi_results(query: str) -> str:
-    """Search Google via SerpAPI and return a formatted answer."""
+if "doc_loaded" not in st.session_state:
+    st.session_state.doc_loaded = False
+
+if "doc_name" not in st.session_state:
+    st.session_state.doc_name = None
+
+if "pipeline" not in st.session_state:
+    st.session_state.pipeline = build_default_pipeline()
+
+# ── Sidebar ───────────────────────────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("### 🤖 Vinayak AI")
+    st.caption("Powered by LangChain + Groq")
+    st.divider()
+
+    # Model selector
+    selected_model = st.selectbox(
+        "🧠 Model",
+        options=AVAILABLE_MODELS,
+        index=AVAILABLE_MODELS.index(DEFAULT_MODEL),
+        help="Choose the Groq model for responses.",
+    )
+
+    temperature = 0.7  # fixed internally
+
+    st.divider()
+
+    # Session management
+    st.markdown("**💬 Session**")
+    st.code(f"ID: {st.session_state.session_id}", language=None)
+    if st.button("🔄 New Session", use_container_width=True):
+        st.session_state.session_id = str(uuid.uuid4())[:8]
+        st.session_state.messages = []
+        st.rerun()
+    if st.button("🗑️ Clear Conversation", use_container_width=True):
+        clear_session(st.session_state.session_id)
+        st.session_state.messages = []
+        st.rerun()
+
+    st.divider()
+
+    # RAG controls
+    st.markdown("**📄 Document Q&A (RAG)**")
+    uploaded_file = st.file_uploader(
+        "Upload a PDF or TXT file",
+        type=["pdf", "txt"],
+        help="The bot will use this document to ground its answers.",
+    )
+
+    if uploaded_file is not None:
+        if uploaded_file.name != st.session_state.doc_name:
+            with st.spinner("Indexing document…"):
+                try:
+                    n_chunks = load_document(uploaded_file.read(), uploaded_file.name)
+                    st.session_state.doc_loaded = True
+                    st.session_state.doc_name = uploaded_file.name
+                    st.session_state.rag_active = True
+                    st.success(f"Indexed {n_chunks} chunks from **{uploaded_file.name}**")
+                except Exception as exc:
+                    st.error(f"Failed to load document: {exc}")
+
+    if st.session_state.doc_loaded:
+        st.session_state.rag_active = st.toggle(
+            "Use uploaded document",
+            value=st.session_state.rag_active,
+        )
+        if st.button("🗂️ Clear Document", use_container_width=True):
+            clear_rag()
+            st.session_state.doc_loaded = False
+            st.session_state.doc_name = None
+            st.session_state.rag_active = False
+            st.rerun()
+    else:
+        st.caption("No document loaded yet.")
+
+    st.divider()
+    st.caption("🔒 Guardrails active · Logs to console")
+
+
+# ── Header ────────────────────────────────────────────────────────────────────
+st.markdown('<h1 class="main-title">🤖 Vinayak AI</h1>', unsafe_allow_html=True)
+
+if st.session_state.rag_active and st.session_state.doc_loaded:
+    st.info(f"📎 RAG active — using **{st.session_state.doc_name}**")
+
+# ── Render existing conversation ──────────────────────────────────────────────
+for msg in st.session_state.messages:
+    with st.chat_message(msg["role"], avatar="🤖" if msg["role"] == "assistant" else "👤"):
+        st.markdown(msg["content"])
+
+
+# ── Core chat function (replaces deprecated RunnableWithMessageHistory) ───────
+def invoke_chain(user_input: str, rag_context: str, temperature: float, model: str) -> str:
+    """Build prompt, invoke LLM with message history, return response text."""
+    session_history = get_session_history(st.session_state.session_id)
+    with_rag = bool(rag_context)
+
+    prompt = build_prompt(with_rag=with_rag)
+    llm = get_llm(temperature=temperature, model=model)
+    chain = prompt | llm
+
+    invoke_input = {
+        "input": user_input,
+        "history": session_history.messages,
+    }
+    if with_rag:
+        invoke_input["rag_context"] = rag_context
+
+    result = chain.invoke(invoke_input)
+    response_text = result.content
+
+    # Persist turn to history
+    from langchain_core.messages import HumanMessage, AIMessage
+    session_history.add_message(HumanMessage(content=user_input))
+    session_history.add_message(AIMessage(content=response_text))
+
+    return response_text
+
+
+# ── Chat input handler ────────────────────────────────────────────────────────
+if user_input := st.chat_input("Ask me anything…"):
+
+    # 1. Input guardrail
+    is_safe, reason = check_input(user_input)
+    if not is_safe:
+        with st.chat_message("assistant", avatar="🤖"):
+            st.markdown(reason)
+        st.session_state.messages.append({"role": "assistant", "content": reason})
+        st.stop()
+
+    # 2. Show user message
+    with st.chat_message("user", avatar="👤"):
+        st.markdown(user_input)
+    st.session_state.messages.append({"role": "user", "content": user_input})
+
+    # 3. Retrieve RAG context if active
+    rag_context = ""
+    if st.session_state.rag_active and has_document():
+        with st.spinner("🔍 Retrieving relevant context…"):
+            rag_context = retrieve_context(user_input, k=4)
+
+    # 4. Define chain_fn for middleware
+    def chain_fn(ctx: dict) -> str:
+        return invoke_chain(
+            user_input=ctx["input"],
+            rag_context=ctx.get("rag_context", ""),
+            temperature=ctx["temperature"],
+            model=ctx["model"],
+        )
+
+    ctx = {
+        "input": user_input,
+        "session_id": st.session_state.session_id,
+        "temperature": temperature,
+        "rag_context": rag_context,
+        "model": selected_model,
+    }
+
     try:
-        api_key = os.getenv("SERPAPI_API_KEY")
-        if not api_key:
-            return "⚠️ SerpAPI key not configured. Please set SERPAPI_API_KEY in your .env file."
+        with st.chat_message("assistant", avatar="🤖"):
+            with st.spinner("Thinking…"):
+                raw_output = st.session_state.pipeline.run(ctx, chain_fn)
 
-        search = GoogleSearch({
-            "q": query,
-            "api_key": api_key,
-            "num": 5,
-            "hl": "en",
-            "gl": "us",
-        })
-        results = search.get_dict()
+            # 5. Output guardrail
+            out_safe, out_reason = check_output(raw_output)
+            final_reply = raw_output if out_safe else out_reason
 
-        # 1) Try the Answer Box / Knowledge Graph first for concise answers
-        if "answer_box" in results:
-            ab = results["answer_box"]
-            # Direct answer (e.g. calculator, unit conversion, quick facts)
-            if "answer" in ab:
-                return ab["answer"]
-            if "snippet" in ab:
-                return ab["snippet"]
-            if "snippet_highlighted_words" in ab:
-                return " ".join(ab["snippet_highlighted_words"])
+            st.markdown(final_reply)
 
-        if "knowledge_graph" in results:
-            kg = results["knowledge_graph"]
-            parts = []
-            if "title" in kg:
-                parts.append(f"**{kg['title']}**")
-            if "type" in kg:
-                parts.append(f"({kg['type']})")
-            if "description" in kg:
-                parts.append(f"\n{kg['description']}")
-            if parts:
-                return " ".join(parts)
+        st.session_state.messages.append({"role": "assistant", "content": final_reply})
 
-        # 2) Organic search results
-        snippets = []
-        for r in results.get("organic_results", [])[:3]:
-            if "snippet" in r:
-                title = r.get("title", "")
-                snippet = r["snippet"]
-                snippets.append(f"🔹 {title}\n{snippet}")
-
-        if snippets:
-            return "\n\n".join(snippets)
-
-        return "Sorry, I couldn't find relevant information for that query. 🤔"
-
+    except EnvironmentError as e:
+        st.error(f"Configuration error: {e}")
     except Exception as e:
-        return f"⚠️ Error while searching: {str(e)}"
-
-# ---------- Routes ----------
-@app.route("/")
-def home():
-    return render_template("index.html")
-
-@app.route("/chat", methods=["POST"])
-def chat():
-    user_message = request.json.get("message", "").strip()
-    if not user_message:
-        return jsonify({"reply": "Please type a message!"})
-
-    user_message_l = user_message.lower().strip()
-    user_message_n = normalize_text(user_message)
-
-    # 1) Open command (supports any TLD/full URL)
-    if re.search(r"\bopen\b", user_message_l):
-        try:
-            url = build_open_url_from_text(user_message)
-            if url:
-                webbrowser.open(url)
-                display = re.sub(r"^https?://", "", url)
-                return jsonify({"reply": f"Opening {display}... 🔗"})
-            else:
-                return jsonify({"reply": "Sorry, I couldn't understand which site to open."})
-        except Exception:
-            return jsonify({"reply": "Sorry, I couldn't open that site."})
-
-    # 2) Exact canned responses (greetings, thanks, bye)
-    if user_message_n in RESPONSES_NORM:
-        return jsonify({"reply": RESPONSES_NORM[user_message_n]})
-
-    # 3) Greeting detection (partial match)
-    greet = detect_greeting(user_message_l)
-    if greet and len(user_message.split()) <= 4:
-        reply = RESPONSES.get(greet, "Hello! How can I assist you today?")
-        return jsonify({"reply": reply})
-
-    # 4) Everything else → SerpAPI Google Search
-    return jsonify({"reply": fetch_serpapi_results(user_message)})
-
-if __name__ == "__main__":
-    app.run(debug=True)
+        err_msg = f"Something went wrong: {e}"
+        with st.chat_message("assistant", avatar="🤖"):
+            st.error(err_msg)
+        st.session_state.messages.append({"role": "assistant", "content": err_msg})
